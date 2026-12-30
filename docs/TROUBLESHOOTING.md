@@ -14,6 +14,15 @@ Remove-Item Env:ELECTRON_RUN_AS_NODE
 npm start
 ```
 
+## The other PC does not appear under Nearby devices
+
+- SoundBridge 0.2.0 or newer must be open on both, on the same network, with *Let nearby PCs
+  find this one* turned on (Settings).
+- Windows: allow SoundBridge through the firewall for private networks, and check that the
+  Wi-Fi is set to *Private*.
+- Guest Wi-Fi and "AP isolation" stop PCs from seeing each other. Use the password mode with
+  a network that allows it.
+
 ## Joiner says "could not join (code 1006)" or "ECONNREFUSED", forever
 
 The host is not reachable on that address and port.

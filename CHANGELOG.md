@@ -5,6 +5,23 @@ All notable changes to SoundBridge. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-31
+
+### Added
+- **Nearby devices.** PCs on the same network with SoundBridge open find each other.
+  *Send my sound* sends a request; the other PC picks *Always allow*, *Allow once* or
+  *Decline*. No address, no password. Both screens show the same 6-digit code.
+- Devices that were always allowed reconnect by themselves after a restart, a sleep or a
+  new IP address. They are recognised by a private key, not by name or address.
+- A switch to hide this PC from others on the network.
+- **Linux support** (tested on Ubuntu 26.04 with PipeWire): system-audio capture without
+  the screen-share picker, and a `.deb` package (`npm run dist:linux`).
+- `scripts/test-nearby.js`, run by `npm test`.
+
+### Changed
+- New interface: devices first, an approval pop-up, and technical options folded away.
+- Opening SoundBridge a second time brings the existing window forward.
+
 ## [0.1.1] - 2026-09-16
 
 ### Added
@@ -42,6 +59,7 @@ First release.
 - Portable packaging (`npm run pack`) that keeps the stock signed `electron.exe`.
 - Signaling test suite and a one-machine end-to-end test with screenshots.
 
-[Unreleased]: https://github.com/aakashchamola/soundbridge/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/aakashchamola/soundbridge/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/aakashchamola/soundbridge/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/aakashchamola/soundbridge/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/aakashchamola/soundbridge/releases/tag/v0.1.0

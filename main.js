@@ -3,16 +3,19 @@
 // protected signaling (host or join), and the settings/profile store.
 // All audio work (capture, WebRTC, playback) happens in the renderer.
 
-const { app, BrowserWindow, ipcMain, session, desktopCapturer, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, session, desktopCapturer, shell, Notification } = require('electron');
 const path = require('path');
 const os = require('os');
 const { SignalHost, SignalClient } = require('./lib/signaling');
 const { JsonStore } = require('./lib/store');
+const { Nearby } = require('./lib/nearby');
 
 // Both peers are ours, so put real LAN IPs in ICE candidates instead of mDNS
 // names; that makes same-network connections direct and reliable.
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+// Linux: capture the default output's monitor through PulseAudio / PipeWire.
+if (process.platform === 'linux') app.commandLine.appendSwitch('enable-features', 'PulseaudioLoopbackForScreenShare');
 
 const DEFAULT_PORT = 47800;
 
@@ -31,13 +34,51 @@ const TEST = {
 };
 if (TEST.userData) app.setPath('userData', TEST.userData);
 
+// One window per settings folder: two copies would announce the same device twice.
+const primary = app.requestSingleInstanceLock();
+if (!primary) app.quit();
+app.on('second-instance', () => showWindow());
+
 let win = null;
 let net = null; // { role: 'host' | 'join', obj }
 let loopbackMode = 'loopback'; // or 'loopbackWithMute'
 let store = null;
+let nearby = null; // devices on the same network, connected by request
 
 const send = (channel, payload) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); };
 const log = (line) => { if (TEST.logConsole) console.log(`[main] ${line}`); send('log', line); };
+
+function showWindow() {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+const nameFrom = (settings) => String(settings?.displayName || TEST.hostname || os.hostname()).slice(0, 64);
+
+async function startNearby() {
+  try {
+    nearby = new Nearby({ dir: app.getPath('userData'), store, name: nameFrom(store.read('settings', null)) });
+    nearby.on('log', log);
+    nearby.on('changed', (snap) => send('near:changed', snap));
+    nearby.on('peer-joined', (p) => send('net:peer', { event: 'joined', ...p }));
+    nearby.on('peer-left', (p) => send('net:peer', { event: 'left', ...p }));
+    nearby.on('message', ({ id, msg }) => send('net:signal', { peerId: id, msg }));
+    nearby.on('request', (r) => {
+      if (!win || win.isDestroyed() || win.isFocused()) return;
+      win.flashFrame(true);
+      if (!Notification.isSupported()) return;
+      const note = new Notification({ title: 'SoundBridge', body: `${r.name} wants to play its audio on this PC` });
+      note.on('click', showWindow);
+      note.show();
+    });
+    await nearby.start();
+  } catch (err) {
+    log(`nearby devices are unavailable: ${err.message}`);
+    nearby = null;
+  }
+}
 
 function lanAddresses() {
   const out = [];
@@ -82,13 +123,13 @@ function wireClient(client) {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 940,
-    height: 800,
-    minWidth: 720,
-    minHeight: 560,
+    width: 800,
+    height: 780,
+    minWidth: 440,
+    minHeight: 480,
     title: 'SoundBridge',
     icon: path.join(__dirname, 'assets', 'icon.png'),
-    backgroundColor: '#0f1115',
+    backgroundColor: '#101218',
     autoHideMenuBar: true,
     ...(TEST.windowX ? { x: Number(TEST.windowX), y: 40 } : {}),
     webPreferences: {
@@ -122,6 +163,7 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  if (!primary) return;
   store = new JsonStore(app.getPath('userData'));
   if (TEST.seed) store.write('settings', JSON.parse(TEST.seed));
   const ses = session.defaultSession;
@@ -130,6 +172,12 @@ app.whenReady().then(() => {
   // The video part is mandatory for Chromium; the renderer stops it immediately.
   ses.setDisplayMediaRequestHandler(async (_request, callback) => {
     try {
+      if (process.platform === 'linux') {
+        // Use our own window as the throwaway video: listing screens on Wayland
+        // would open the desktop's screen-share picker every time.
+        callback({ video: win.webContents.mainFrame, audio: loopbackMode });
+        return;
+      }
       const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } });
       callback({ video: sources[0], audio: loopbackMode });
     } catch (err) {
@@ -146,6 +194,7 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => { stopNet(false); app.quit(); });
+app.on('will-quit', () => { if (nearby) { nearby.stop(); nearby = null; } });
 
 // ---------------------------------------------------------------- IPC
 
@@ -186,6 +235,7 @@ ipcMain.handle('net:start', async (_e, opts) => {
 ipcMain.handle('net:stop', () => { stopNet(true); return { ok: true }; });
 
 ipcMain.on('net:send', (_e, { peerId, msg }) => {
+  if (peerId.startsWith('near-')) { if (nearby) nearby.send(peerId, msg); return; }
   if (!net) return;
   if (net.role === 'host') net.obj.send(peerId, msg);
   else net.obj.send(msg);
@@ -194,5 +244,17 @@ ipcMain.on('net:send', (_e, { peerId, msg }) => {
 ipcMain.on('capture:mode', (_e, mute) => { loopbackMode = mute ? 'loopbackWithMute' : 'loopback'; });
 
 ipcMain.handle('store:get', (_e, name) => store.read(name, null));
-ipcMain.handle('store:set', (_e, { name, value }) => { store.write(name, value); return true; });
+ipcMain.handle('store:set', (_e, { name, value }) => {
+  store.write(name, value);
+  if (name === 'settings' && nearby) nearby.setName(nameFrom(value));
+  return true;
+});
+
+// The window asks for this once it can handle peers, so nothing connects before that.
+ipcMain.handle('near:get', async () => {
+  if (!nearby) await startNearby();
+  return nearby ? nearby.snapshot() : null;
+});
+const NEARBY_ACTIONS = new Set(['connect', 'disconnect', 'setAuto', 'forget', 'answer', 'setVisible']);
+ipcMain.handle('near:do', (_e, action, args) => { if (nearby && NEARBY_ACTIONS.has(action)) nearby[action](...args); });
 ipcMain.handle('shell:openPath', (_e, p) => shell.openPath(p));

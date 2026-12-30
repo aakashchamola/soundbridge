@@ -3,10 +3,10 @@
 [![build](https://github.com/aakashchamola/soundbridge/actions/workflows/build.yml/badge.svg)](https://github.com/aakashchamola/soundbridge/actions/workflows/build.yml)
 [![release](https://img.shields.io/github/v/release/aakashchamola/soundbridge?display_name=tag)](https://github.com/aakashchamola/soundbridge/releases/latest)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)
+![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-0078d4)
 
-Send one Windows PC's **speaker output** (or a microphone) to another PC's **headphones**
-over the network, protected by a password. Free, open source, no accounts, no cloud.
+Send one PC's **speaker output** (or a microphone) to another PC's **headphones**
+over the network. PCs on the same Wi-Fi find each other; you approve once. Free, open source, no accounts, no cloud.
 
 The case it was built for: you are on Discord on your PC with earphones plugged in, and
 you are playing a game on a laptop. SoundBridge sends the laptop's game audio to the PC,
@@ -21,13 +21,16 @@ where it plays into the same earphones alongside Discord.
  └──────────────────┘                          └──────────────────┘
 ```
 
-| Host side, receiving | Joiner side, sharing system audio |
+| Sending to a nearby PC | The other PC approves once |
 |---|---|
-| ![host](docs/img/host.png) | ![joiner](docs/img/joiner.png) |
+| ![sending](docs/img/sending.png) | ![request](docs/img/request.png) |
 
 ## Features
 
-- **System audio capture** on Windows (WASAPI loopback), or any microphone. Optionally
+- **Nearby devices.** Open SoundBridge on both PCs, click *Send my sound*, approve on the
+  other one. Allowed devices reconnect by themselves from then on.
+- **System audio capture** on Windows (WASAPI loopback) and Linux (PulseAudio or
+  PipeWire), or any microphone. Optionally
   mutes the sending PC's own speakers while it shares.
 - **Any output device** on the receiving side (earphones, speakers, a virtual cable),
   with its own volume and mute.
@@ -65,24 +68,37 @@ not click through that, the portable zip keeps the stock, code-signed `electron.
 complain about. Both are built from this repository by GitHub Actions on every tagged
 release; nothing is uploaded from a personal machine.
 
-## Quick start: laptop game audio into PC earphones
+## Quick start: same network
+
+1. Open SoundBridge on both PCs. They appear under **Nearby devices** within seconds.
+2. On the PC with the sound, click **Send my sound** next to the other PC.
+3. On the PC with the earphones, check that the 6-digit code matches and click
+   **Always allow**. Pick your earphones under *What I hear*.
+
+From then on, opening SoundBridge on both is enough. *Stop sending* or *Stop listening*
+ends it until you click *Send my sound* again; *Forget* removes the permission.
+
+On Windows, allow SoundBridge through the firewall on private networks (TCP and UDP
+47801). Guest Wi-Fi often blocks PCs from seeing each other; use a password instead.
+
+## Quick start: with a password
 
 On the **PC** (the one with the earphones):
 
-1. Choose **Host**, set a password (4+ characters), leave the port at 47800.
-2. Under *Play received audio on*, pick your earphones.
+1. Open **Connect with a password**, choose **Wait for a PC**, set a password (4+ characters), leave the port at 47800.
+2. Under *What I hear*, pick your earphones.
 3. Click **Start**. Allow it in the Windows Firewall prompt (private networks).
    The card shows what to type on the other machine, e.g. `192.168.1.3:47800`.
 
 On the **laptop** (the one playing the game):
 
-1. Choose **Join**, enter the PC's address and the same password.
-2. Tick **System audio**. Tick *Mute this PC's own speakers* if you don't want the laptop
+1. Open **Connect with a password**, choose **Connect to a PC**, enter the PC's address and the same password.
+2. Turn on **This PC's sound**. In *Settings*, turn on *Silence this PC's speakers while sending* if you don't want the laptop
    to play the game too.
-3. Click **Start**. Within a couple of seconds the PC's Peers card shows
+3. Click **Start**. Within a couple of seconds the PC's *Connection details* shows
    `connected · receiving system audio`.
 
-Save each side as a profile and tick *Start automatically* so it reconnects on launch.
+Save each side as a profile and turn on *Start when SoundBridge opens* so it reconnects on launch.
 
 ### From a different network
 
@@ -100,7 +116,7 @@ server of your own.
 Measured on one PC talking to itself: the receiver's jitter buffer sat at about 30 ms on
 an idle machine and grew to about 140 ms while the same machine was busy zipping the
 build. Add capture and playout and expect roughly 60 to 100 ms end to end on a wired or
-good Wi-Fi LAN, about the same as Bluetooth headphones. The Peers card shows the live
+good Wi-Fi LAN, about the same as Bluetooth headphones. The *Connection details* shows the live
 figure. A native WASAPI implementation could get under 30 ms; that is the next step if
 the delay bothers you while gaming.
 
@@ -115,10 +131,11 @@ git clone https://github.com/aakashchamola/soundbridge
 cd soundbridge
 npm install
 npm start            # run from source
-npm test             # signaling handshake tests
+npm test             # signaling and nearby-device tests
 npm run test:e2e     # host + joiner on this PC, screenshots in dist\e2e\
 npm run pack         # portable: dist\SoundBridge\ and dist\SoundBridge-win-x64-<version>.zip
 npm run dist         # installer: dist\installer\SoundBridge-Setup-<version>.exe (electron-builder, NSIS)
+npm run dist:linux   # Ubuntu/Debian: dist/installer/SoundBridge-<version>-amd64.deb
 npm run icon         # re-render assets\icon.svg to assets\icon.png
 ```
 

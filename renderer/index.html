@@ -2,87 +2,108 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' blob: mediastream:; img-src 'self' data:">
   <title>SoundBridge</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">SoundBridge <span class="version" id="version"></span></div>
-    <div class="me">This PC: <b id="hostname">…</b> <span class="muted" id="addresses"></span></div>
+    <img src="../assets/icon.png" alt="" width="30" height="30">
+    <div class="brand">SoundBridge</div>
+    <div class="me">This PC is <b id="hostname">…</b></div>
   </header>
 
-  <main class="grid">
-    <section class="card" id="card-connection">
-      <h2>Connection</h2>
-      <div class="role-switch">
-        <label class="role"><input type="radio" name="role" value="host" checked><span><b>Host</b><small>this PC waits for others to join</small></span></label>
-        <label class="role"><input type="radio" name="role" value="join"><span><b>Join</b><small>connect to a host</small></span></label>
-      </div>
-      <div class="row" id="join-fields">
-        <label class="grow">Host address<input id="address" placeholder="192.168.1.20  or  home.example.net" spellcheck="false"></label>
-      </div>
-      <div class="row">
-        <label class="short">Port<input id="port" type="number" min="1" max="65535"></label>
-        <label class="grow">Password<span class="pw"><input id="password" type="password" autocomplete="off" spellcheck="false"><button type="button" class="link" id="toggle-pw">show</button></span></label>
-      </div>
-      <div class="row">
-        <label class="grow">Show this PC as<input id="displayName" spellcheck="false"></label>
-      </div>
-      <label class="check"><input type="checkbox" id="autoConnect"><span>Start automatically when SoundBridge opens</span></label>
-      <div class="actions">
-        <button id="btn-start" class="primary">Start</button>
-        <button id="btn-stop" class="danger" hidden>Stop</button>
-        <span class="status idle" id="status"><i class="dot"></i><span id="status-text">Idle</span></span>
-      </div>
-      <div class="hint" id="host-hint" hidden></div>
+  <div id="requests" class="requests"></div>
+
+  <main>
+    <section>
+      <h1>Your devices</h1>
+      <div id="devices" class="devices"></div>
     </section>
 
-    <section class="card">
-      <h2>Send from this PC</h2>
-      <label class="check big"><input type="checkbox" id="shareSystem"><span><b>System audio</b><small>everything this PC plays: games, browser, music</small></span></label>
-      <label class="check indent"><input type="checkbox" id="muteLocal"><span>Mute this PC's own speakers while sharing</span></label>
-      <label>Microphone<select id="micSelect"><option value="">None</option></select></label>
-      <label>Quality<select id="quality">
-        <option value="64000">Low · 64 kb/s · weak internet</option>
-        <option value="128000">Medium · 128 kb/s</option>
-        <option value="256000" selected>High · 256 kb/s</option>
-        <option value="510000">Max · 510 kb/s · same network</option>
-      </select></label>
-      <div class="meter-row"><span>Sending</span><div class="meter" id="send-meter"><i></i></div></div>
-    </section>
+    <div class="pair">
+      <section class="card">
+        <h2>What I send</h2>
+        <label class="switch"><span><b>This PC's sound</b><small>Games, browser, music</small></span><input type="checkbox" id="shareSystem"></label>
+        <label class="field">Microphone<select id="micSelect"><option value="">None</option></select></label>
+        <div class="meter" id="send-meter" title="Level being sent"><i></i></div>
+      </section>
 
-    <section class="card">
-      <h2>Play received audio on</h2>
-      <label>Output device<span class="with-btn"><select id="outputSelect"></select><button type="button" class="link" id="refresh-devices">refresh</button></span></label>
-      <label>Volume<span class="with-btn"><input type="range" id="volume" min="0" max="100" value="100"><span class="num" id="volume-value">100%</span></span></label>
-      <label class="check"><input type="checkbox" id="muteIncoming"><span>Mute everything I receive</span></label>
-      <div class="meter-row"><span>Receiving</span><div class="meter" id="recv-meter"><i></i></div></div>
-    </section>
+      <section class="card">
+        <h2>What I hear</h2>
+        <label class="field">Play on<select id="outputSelect"></select></label>
+        <label class="field"><span class="split">Volume <span id="volume-value">100%</span></span><input type="range" id="volume" min="0" max="100" value="100"></label>
+        <label class="switch"><span>Mute</span><input type="checkbox" id="muteIncoming"></label>
+        <div class="meter" id="recv-meter" title="Level being received"><i></i></div>
+      </section>
+    </div>
 
-    <section class="card">
-      <h2>Profiles</h2>
-      <p class="muted small">A profile remembers everything above: role, address, password and device choices.</p>
-      <div class="row">
-        <select id="profileSelect" class="grow"><option value="">— saved profiles —</option></select>
-        <button type="button" id="btn-load">Load</button>
-        <button type="button" id="btn-delete" class="danger">Delete</button>
+    <h2 class="more">More</h2>
+
+    <details class="card">
+      <summary>Settings</summary>
+      <div class="body">
+        <label class="field">Name other PCs see<input id="displayName" spellcheck="false"></label>
+        <label class="field">Sound quality<select id="quality">
+          <option value="64000">Low, for weak internet</option>
+          <option value="128000">Medium</option>
+          <option value="256000" selected>High (recommended)</option>
+          <option value="510000">Maximum</option>
+        </select></label>
+        <label class="switch"><span>Silence this PC's speakers while sending</span><input type="checkbox" id="muteLocal"></label>
+        <label class="switch"><span>Let nearby PCs find this one</span><input type="checkbox" id="nearVisible" checked></label>
+        <button type="button" class="link" id="refresh-devices">Refresh speakers and microphones</button>
       </div>
-      <div class="row">
-        <input id="profileName" class="grow" placeholder="Name, e.g. Laptop → PC earphones" spellcheck="false">
-        <button type="button" id="btn-save">Save current</button>
+    </details>
+
+    <details class="card" id="password-card">
+      <summary>Connect with a password <small>for a PC on another network</small></summary>
+      <div class="body">
+        <div class="role-switch">
+          <label><input type="radio" name="role" value="host" checked><span>Wait for a PC</span></label>
+          <label><input type="radio" name="role" value="join"><span>Connect to a PC</span></label>
+        </div>
+        <div id="join-fields"><label class="field">Address of the other PC<input id="address" placeholder="192.168.1.20 or home.example.net" spellcheck="false"></label></div>
+        <div class="row">
+          <label class="field grow">Password<input id="password" type="password" autocomplete="off" spellcheck="false"></label>
+          <button type="button" class="link" id="toggle-pw">show</button>
+          <label class="field port">Port<input id="port" type="number" min="1" max="65535"></label>
+        </div>
+        <label class="switch"><span>Start when SoundBridge opens</span><input type="checkbox" id="autoConnect"></label>
+        <div class="row center">
+          <button id="btn-start" class="primary">Start</button>
+          <button id="btn-stop" class="danger" hidden>Stop</button>
+          <span class="status idle" id="status" role="status"><i class="dot"></i><span id="status-text">Idle</span></span>
+        </div>
+        <div class="hint" id="host-hint" hidden></div>
       </div>
-    </section>
+    </details>
 
-    <section class="card wide">
-      <h2>Peers</h2>
-      <div id="peers" class="peers"><div class="empty">No one connected yet.</div></div>
-    </section>
+    <details class="card">
+      <summary>Profiles <small>save and switch setups</small></summary>
+      <div class="body">
+        <div class="row center">
+          <select id="profileSelect" class="grow" aria-label="Saved profiles"><option value="">— saved profiles —</option></select>
+          <button type="button" id="btn-load">Load</button>
+          <button type="button" id="btn-delete" class="danger">Delete</button>
+        </div>
+        <div class="row center">
+          <input id="profileName" class="grow" placeholder="New profile name" aria-label="New profile name" spellcheck="false">
+          <button type="button" id="btn-save">Save</button>
+        </div>
+      </div>
+    </details>
 
-    <section class="card wide">
-      <h2>Log <button type="button" class="link" id="btn-clear-log">clear</button> <button type="button" class="link" id="btn-open-data">open data folder</button></h2>
-      <pre id="log"></pre>
-    </section>
+    <details class="card">
+      <summary>Connection details and log</summary>
+      <div class="body">
+        <div id="peers" class="peers"><div class="empty">Nothing connected.</div></div>
+        <pre id="log"></pre>
+        <div class="row center"><button type="button" class="link" id="btn-clear-log">Clear log</button><button type="button" class="link" id="btn-open-data">Open data folder</button>
+          <span class="muted about"><span id="version"></span> <span id="addresses"></span></span></div>
+      </div>
+    </details>
   </main>
 
   <script src="app.js"></script>

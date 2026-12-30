@@ -31,6 +31,7 @@ end-to-end script needs a display and an audio output device, so it does not run
 ```
 main.js              Electron main: window, permissions, IPC, signaling lifecycle
 preload.js           the window.sb bridge
+lib/nearby.js        Nearby (discovery, approval requests, remembered devices)
 lib/signaling.js     SignalHost / SignalClient (password auth + AES-GCM envelopes)
 lib/store.js         atomic JSON file store
 renderer/index.html  the page

@@ -22,6 +22,7 @@ const ui = {
   outputSelect: $('#outputSelect'), refreshDevices: $('#refresh-devices'), volume: $('#volume'), volumeValue: $('#volume-value'),
   muteIncoming: $('#muteIncoming'), recvMeter: $('#recv-meter i'),
   profileSelect: $('#profileSelect'), btnLoad: $('#btn-load'), btnDelete: $('#btn-delete'), profileName: $('#profileName'), btnSave: $('#btn-save'),
+  requests: $('#requests'), devices: $('#devices'), nearVisible: $('#nearVisible'),
   peers: $('#peers'), log: $('#log'), btnClearLog: $('#btn-clear-log'), btnOpenData: $('#btn-open-data'),
 };
 
@@ -39,6 +40,7 @@ const state = {
   quality: DEFAULT_QUALITY, // Opus bits per second for what this PC sends
   devices: { inputs: [], outputs: [] },
   profiles: [],
+  asked: '[]',              // approval questions on screen
 };
 
 // ------------------------------------------------------------------ logging
@@ -151,7 +153,7 @@ async function acquireSystem() {
   });
   stream.getVideoTracks().forEach((t) => t.stop());
   const track = stream.getAudioTracks()[0];
-  if (!track) throw new Error('Windows gave no system audio track');
+  if (!track) throw new Error('the system gave no audio track');
   track.contentHint = 'music';
   try { await track.applyConstraints({ echoCancellation: false, noiseSuppression: false, autoGainControl: false }); } catch {}
   const ms = new MediaStream([track]);
@@ -190,8 +192,20 @@ function releaseLocal(kind) {
   sendMeter.remove(kind);
 }
 
-// Make what we capture match the checkboxes, then push it to every peer.
-async function syncLocalCaptures() {
+// Capture only while someone gets it: a password session, or a nearby PC we send to.
+const isNearby = (id) => id.startsWith('near-');
+const captureWanted = () => state.running || [...state.peers.keys()].some((id) => id.startsWith('near-out:'));
+
+// Make what we capture match the checkboxes, then push it to every peer. Runs one at a
+// time, because a nearby device can connect while a capture is still starting.
+let captureQueue = Promise.resolve();
+function syncLocalCaptures() {
+  captureQueue = captureQueue.catch(() => {}).then(doSyncLocalCaptures);
+  return captureQueue;
+}
+
+async function doSyncLocalCaptures() {
+  if (!captureWanted()) { releaseLocal('system'); releaseLocal('mic'); return; }
   if (ui.shareSystem.checked) {
     try { await acquireSystem(); }
     catch (err) { log(`system audio capture failed: ${err.message}`); ui.shareSystem.checked = false; }
@@ -232,6 +246,9 @@ class Peer {
     this.name = name;
     this.remote = remote;
     this.polite = polite;
+    // Nearby links carry audio one way: approving a request never shares this PC's sound.
+    this.canSend = !id.startsWith('near-in:');
+    this.canReceive = !id.startsWith('near-out:');
     this.pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
     this.senders = { system: null, mic: null };
     this.players = new Map(); // track id -> { el, track, mid }
@@ -320,7 +337,7 @@ class Peer {
 
   async syncLocal() {
     for (const kind of ['system', 'mic']) {
-      const stream = state.local[kind];
+      const stream = this.canSend ? state.local[kind] : null;
       const track = stream ? stream.getAudioTracks()[0] : null;
       const sender = this.senders[kind];
       try {
@@ -360,6 +377,7 @@ class Peer {
   }
 
   onTrack({ track, transceiver, receiver }) {
+    if (!this.canReceive) return;
     // Ask the jitter buffer for the shortest delay it can manage.
     try { receiver.playoutDelayHint = 0; } catch {}
     try { receiver.jitterBufferTarget = 0; } catch {}
@@ -482,15 +500,17 @@ class Peer {
 }
 
 function renderPeers() {
-  if (!state.peers.size) { ui.peers.innerHTML = '<div class="empty">No one connected yet.</div>'; return; }
+  if (!state.peers.size) { ui.peers.innerHTML = '<div class="empty">Nothing connected.</div>'; return; }
   ui.peers.innerHTML = [...state.peers.values()].map((p) => p.html()).join('');
 }
 
 async function addPeer({ id, name, remote }) {
   removePeer(id);
-  const peer = new Peer(id, name, remote, state.role === 'host');
+  const peer = new Peer(id, name, remote, isNearby(id) ? id.startsWith('near-in:') : state.role === 'host');
   state.peers.set(id, peer);
   log(`${name} (${remote}) connected`);
+  if (id.startsWith('near-out:')) await syncLocalCaptures();
+  if (state.peers.get(id) !== peer) return; // left while the capture was starting
   await peer.syncLocal();
   const queued = state.pendingSignals.get(id) || [];
   state.pendingSignals.delete(id);
@@ -504,13 +524,90 @@ function removePeer(id) {
   if (!peer) return;
   peer.close();
   state.peers.delete(id);
+  state.pendingSignals.delete(id);
+  if (id.startsWith('near-out:')) syncLocalCaptures().catch((err) => log(err.message));
   renderPeers();
   updateStatusLine();
 }
 
-function removeAllPeers() {
-  for (const id of [...state.peers.keys()]) removePeer(id);
-  state.pendingSignals.clear();
+// Ends the password session; nearby devices have their own buttons.
+function removeSessionPeers() {
+  for (const id of [...state.peers.keys()]) if (!isNearby(id)) removePeer(id);
+  for (const id of [...state.pendingSignals.keys()]) if (!isNearby(id)) state.pendingSignals.delete(id);
+}
+
+// ------------------------------------------------------------------ nearby devices
+
+const PC_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19.5h20"/></svg>';
+
+function deviceStatus(d) {
+  if (d.sending === 'on' && d.receiving) return 'Sending and playing sound';
+  if (d.sending === 'on') return 'Playing your sound';
+  if (d.receiving) return 'You are hearing this PC';
+  if (d.sending === 'asking') return d.code ? `Press Allow on ${esc(d.name)} · code <b class="code" style="display:inline">${esc(d.code)}</b>` : 'Connecting…';
+  if (d.note) return esc(d.note[0].toUpperCase() + d.note.slice(1));
+  return d.online ? 'Ready' : 'Offline · open SoundBridge on it';
+}
+
+function renderNearby(snap) {
+  if (!snap) { ui.devices.innerHTML = '<div class="looking"><b>Nearby devices are not available</b>See the log at the bottom for the reason.</div>'; return; }
+  ui.nearVisible.checked = snap.visible;
+  // Redraw a question only when the questions change, so a button never moves under a click.
+  const asked = JSON.stringify(snap.requests);
+  if (asked !== state.asked) {
+    state.asked = asked;
+    ui.requests.innerHTML = snap.requests.map((r) => `<div class="request" role="alertdialog" aria-label="Request from ${esc(r.name)}">
+      <h2>Play sound from ${esc(r.name)}?</h2>
+      <p>It will play through this PC's speakers or earphones.</p>
+      <div class="code">${esc(r.code)}</div>
+      <p>Check that ${esc(r.name)} shows the same code.</p>
+      <div class="request-actions">
+        <button class="primary" data-answer="always" data-id="${esc(r.requestId)}">Always allow</button>
+        <button data-answer="once" data-id="${esc(r.requestId)}">Allow once</button>
+        <button class="danger" data-answer="no" data-id="${esc(r.requestId)}">Decline</button>
+      </div></div>`).join('');
+  }
+  if (!snap.devices.length) {
+    ui.devices.innerHTML = '<div class="looking"><i></i><b>Looking for your other PC…</b>Open SoundBridge on it. Both must be on the same Wi-Fi.</div>';
+    return;
+  }
+  ui.devices.innerHTML = snap.devices.map((d) => {
+    const cls = d.sending === 'on' || d.receiving ? 'live' : d.sending === 'asking' ? 'asking' : d.online ? '' : 'offline';
+    const btn = (act, text, kind = '') => `<button class="${kind}" data-act="${act}" data-id="${esc(d.id)}">${text}</button>`;
+    const known = d.trusted || d.auto || d.canAuto;
+    return `<div class="device ${cls}">${PC_ICON}
+      <div class="device-text"><b>${esc(d.name)}</b><span>${deviceStatus(d)}</span></div>
+      <div class="device-actions">
+        ${d.receiving ? btn('stop-in', 'Stop listening', 'danger') : ''}
+        ${d.sending === 'on' ? btn('stop-out', 'Stop sending', 'danger') : d.sending === 'asking' ? btn('stop-out', 'Cancel') : d.online ? btn('send', 'Send my sound', d.receiving ? '' : 'primary') : ''}
+      </div>
+      ${known ? `<div class="device-foot">
+        ${d.canAuto ? `<label class="switch"><input type="checkbox" ${d.auto ? 'checked' : ''} data-act="auto" data-id="${esc(d.id)}"><span>Connect automatically</span></label>` : '<small>Always allowed to play here</small>'}
+        ${btn('forget', 'Forget', 'link')}</div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+function bindNearby() {
+  ui.requests.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-answer]');
+    if (b) sb.nearby('answer', b.dataset.id, b.dataset.answer);
+  });
+  ui.devices.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-act]');
+    if (!b) return;
+    const { act, id } = b.dataset;
+    if (act === 'send') {
+      // "Send audio" with nothing chosen means what this PC is playing.
+      if (!ui.shareSystem.checked && !ui.micSelect.value) { ui.shareSystem.checked = true; saveSettingsSoon(); }
+      sb.nearby('connect', id);
+    } else if (act === 'stop-out') sb.nearby('disconnect', id, 'out');
+    else if (act === 'stop-in') sb.nearby('disconnect', id, 'in');
+    else if (act === 'forget') sb.nearby('forget', id);
+  });
+  ui.devices.addEventListener('change', (e) => { if (e.target.dataset.act === 'auto') sb.nearby('setAuto', e.target.dataset.id, e.target.checked); });
+  ui.nearVisible.addEventListener('change', () => sb.nearby('setVisible', ui.nearVisible.checked));
+  sb.onNearby(renderNearby);
 }
 
 setInterval(async () => {
@@ -530,12 +627,13 @@ function setStatus(kind, text) {
 
 function updateStatusLine() {
   if (!state.running) return;
-  const live = [...state.peers.values()].filter((p) => p.connectionState === 'connected').length;
+  const session = [...state.peers.values()].filter((p) => !isNearby(p.id));
+  const live = session.filter((p) => p.connectionState === 'connected').length;
   if (state.role === 'host') {
-    const n = state.peers.size;
+    const n = session.length;
     setStatus(n ? 'ok' : 'busy', n ? `Hosting · ${n} connected${live < n ? ` (${n - live} negotiating)` : ''}` : `Hosting on port ${ui.port.value} · waiting for someone to join`);
-  } else if (state.peers.size) {
-    const p = [...state.peers.values()][0];
+  } else if (session.length) {
+    const p = session[0];
     setStatus(live ? 'ok' : 'busy', live ? `Connected to ${p.name}` : `Joined ${p.name} · negotiating media`);
   }
 }
@@ -544,6 +642,7 @@ function setRunningUi(running) {
   state.running = running;
   ui.btnStart.hidden = running;
   ui.btnStop.hidden = !running;
+  if (running) $('#password-card').open = true;
   for (const el of [...ui.roleInputs, ui.address, ui.port, ui.password, ui.displayName]) el.disabled = running;
   ui.hostHint.hidden = !(running && state.role === 'host');
 }
@@ -551,7 +650,7 @@ function setRunningUi(running) {
 function showHostHint() {
   const port = ui.port.value;
   const addrs = (state.info?.addresses || []).map((a) => `<code>${esc(a.address)}:${esc(port)}</code>`).join(' or ');
-  ui.hostHint.innerHTML = `On the other PC choose <b>Join</b> and enter ${addrs || 'this PC\'s address'} with the same password.<br>
+  ui.hostHint.innerHTML = `On the other PC choose <b>Connect to a PC</b> and enter ${addrs || 'this PC\'s address'} with the same password.<br>
     From outside your network: forward TCP port <code>${esc(port)}</code> on your router to this PC and give them your public address instead. Audio itself finds its own way (STUN).`;
 }
 
@@ -574,7 +673,7 @@ async function start() {
   const res = await sb.start({ role, address, port, password, displayName: ui.displayName.value.trim() || state.info.hostname });
   if (!res.ok) {
     setRunningUi(false);
-    releaseLocal('system'); releaseLocal('mic');
+    await syncLocalCaptures();
     setStatus('error', res.error);
     log(`start failed: ${res.error}`);
     return;
@@ -584,10 +683,9 @@ async function start() {
 
 async function stop() {
   await sb.stop();
-  removeAllPeers();
-  releaseLocal('system');
-  releaseLocal('mic');
+  removeSessionPeers();
   setRunningUi(false);
+  await syncLocalCaptures();
   setStatus('idle', 'Idle');
 }
 
@@ -703,7 +801,7 @@ function bindEvents() {
   ui.btnStop.addEventListener('click', () => stop().catch((err) => log(`stop error: ${err.message}`)));
   for (const el of [ui.address, ui.password, ui.port]) el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !state.running) ui.btnStart.click(); });
 
-  const resync = () => { saveSettingsSoon(); if (state.running) syncLocalCaptures().catch((err) => log(err.message)); };
+  const resync = () => { saveSettingsSoon(); if (captureWanted()) syncLocalCaptures().catch((err) => log(err.message)); };
   ui.shareSystem.addEventListener('change', resync);
   ui.micSelect.addEventListener('change', resync);
   ui.quality.addEventListener('change', () => {
@@ -715,7 +813,7 @@ function bindEvents() {
   ui.muteLocal.addEventListener('change', () => {
     saveSettingsSoon();
     // Mute mode is fixed when capture starts, so restart the capture to apply it.
-    if (state.running && state.local.system) { releaseLocal('system'); syncLocalCaptures().catch((err) => log(err.message)); }
+    if (state.local.system) { releaseLocal('system'); syncLocalCaptures().catch((err) => log(err.message)); }
   });
 
   ui.outputSelect.addEventListener('change', () => { state.outputId = ui.outputSelect.value; applyOutputToAll(); saveSettingsSoon(); });
@@ -744,12 +842,12 @@ function bindEvents() {
   // ---- events from the main process
   sb.onLog(log);
   sb.onState((s) => {
-    if (s.state === 'idle') { if (state.running) { removeAllPeers(); setRunningUi(false); } setStatus('idle', 'Idle'); }
+    if (s.state === 'idle') { if (state.running) { removeSessionPeers(); setRunningUi(false); } setStatus('idle', 'Idle'); }
     else if (s.state === 'hosting') updateStatusLine();
     else if (s.state === 'connecting') setStatus('busy', `Connecting to ${s.detail || 'host'}…`);
     else if (s.state === 'waiting') setStatus('busy', `Retrying: ${s.detail}`);
     else if (s.state === 'joined') updateStatusLine();
-    else if (s.state === 'error') { removeAllPeers(); releaseLocal('system'); releaseLocal('mic'); setRunningUi(false); setStatus('error', s.detail); }
+    else if (s.state === 'error') { removeSessionPeers(); setRunningUi(false); syncLocalCaptures().catch((err) => log(err.message)); setStatus('error', s.detail); }
   });
   sb.onPeer((p) => {
     if (p.event === 'joined') addPeer(p).catch((err) => log(`peer setup failed: ${err.message}`));
@@ -771,12 +869,15 @@ function bindEvents() {
 async function init() {
   state.info = await sb.getInfo();
   ui.version.textContent = `v${state.info.version}`;
-  ui.hostname.textContent = state.info.hostname;
   ui.addresses.textContent = state.info.addresses.length ? `· ${state.info.addresses.map((a) => a.address).join(' · ')}` : '· no network';
   bindEvents();
+  bindNearby();
   await refreshDevices();
   const saved = (await sb.storeGet('settings')) || {};
   applySettingsToUi(saved);
+  const showName = () => { ui.hostname.textContent = ui.displayName.value.trim() || state.info.hostname; };
+  showName();
+  ui.displayName.addEventListener('input', showName);
   await refreshProfiles();
   log(`ready · ${state.devices.outputs.length} output device(s), ${state.devices.inputs.length} microphone(s)`);
   if (state.info.testTone) {
@@ -790,6 +891,7 @@ async function init() {
     osc.start();
     log('test tone playing at 440 Hz');
   }
+  renderNearby(await sb.nearbyGet());
   if (saved.autoConnect && saved.password) {
     log('auto-start is on');
     start().catch((err) => { log(`auto-start failed: ${err.message}`); setStatus('error', err.message); setRunningUi(false); });

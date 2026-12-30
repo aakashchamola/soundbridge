@@ -78,6 +78,28 @@ Host                                              Joiner
 Messages after the handshake are `{t:'sig', msg}` where `msg` is whatever the renderer
 put in: `{t:'sdp', description}`, `{t:'ice', candidate}` or `{t:'meta', mids}`.
 
+## Nearby devices (`lib/nearby.js`)
+
+Runs whenever the app is open, next to the password session and independent of it.
+
+- **Discovery.** A UDP broadcast on port 47801 every 2 s: `{sb, id, name, port}`. Beacons are
+  unauthenticated hints. TCP requests use port 47801 too, or a free port if it is taken.
+- **Identity.** An Ed25519 key in `identity.json`, created on first start. The device id is
+  the SHA-256 of the public key, so a remembered device cannot be imitated by copying its
+  name, id or address. Do not copy `identity.json` to another PC.
+- **Handshake.** X25519 with fresh keys, HKDF to one AES-256-GCM key per direction, then both
+  sides sign the transcript. The initiator commits to its key first, so a machine in the
+  middle cannot search for keys that produce the same 6-digit code on both screens.
+- **Approval.** An unknown device raises a question that expires after 60 s (three at most).
+  *Always allow* stores the device as trusted in `nearby.json`; the sender then reconnects by
+  itself, falling back to the last known address when broadcasts do not arrive.
+- **One way.** A link carries audio only from the PC that asked. The approving side never
+  captures anything for it. Peer ids are `near-out:<id>` and `near-in:<id>`.
+- A stop by a person is final until *Send my sound* is clicked again (or the sender restarts);
+  a lost connection is retried. WebSocket pings notice a sleeping PC within about 15 s.
+
+The header of `lib/nearby.js` has the message sequence.
+
 ## WebRTC session (`Peer` in `renderer/app.js`)
 
 One `RTCPeerConnection` per remote peer. The host is the **polite** peer, joiners are
@@ -113,7 +135,8 @@ Deviations from the textbook version:
   Chromium insists on a video track, so main's `setDisplayMediaRequestHandler` hands
   back the primary screen plus `audio: 'loopback'` (or `'loopbackWithMute'` when "Mute
   this PC's own speakers" is ticked), and the renderer stops the video track at once.
-  Windows-only, by Chromium's implementation. It captures whatever the **default** render
+  On Linux the video half is our own window (listing screens would open the Wayland picker)
+  and Chromium's `PulseaudioLoopbackForScreenShare` feature supplies the audio. It captures whatever the **default** render
   device is at the moment capture starts. Echo cancellation, noise suppression and AGC
   are turned off and `contentHint = 'music'`.
 - **Microphone**: `getUserMedia` with the chosen `deviceId`, processing left on,
@@ -192,7 +215,13 @@ Protected:
   network attacker cannot substitute their own endpoint.
 - Online guessing is slowed (1 s per failure, 8 pending handshakes max).
 
+- Nearby devices: a stranger on the network can ask, but nothing plays without approval, and
+  web pages are refused (any request with an `Origin` header).
+
 Not protected:
+- Everyone on the network can see this PC's SoundBridge name unless it is hidden.
+- A first nearby approval without comparing the codes: someone actively intercepting the
+  network at that moment could be the one you approve.
 - Anyone with the password. Choose a real one when the host port is exposed to the
   internet.
 - Denial of service against the host port (it is a plain TCP listener).

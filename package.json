@@ -1,9 +1,10 @@
 {
   "name": "soundbridge",
   "productName": "SoundBridge",
-  "version": "0.1.1",
-  "description": "Send one Windows PC's speaker output (or mic) to another PC's headphones over the network, protected by a password.",
+  "version": "0.2.0",
+  "description": "Send one PC's speaker output (or mic) to another PC's headphones over the network.",
   "main": "main.js",
+  "desktopName": "soundbridge.desktop",
   "private": true,
   "license": "MIT",
   "author": "Aakash Chamola",
@@ -31,11 +32,12 @@
   },
   "scripts": {
     "start": "electron .",
-    "test": "node scripts/test-signaling.js",
+    "test": "node scripts/test-signaling.js && node scripts/test-nearby.js",
     "test:e2e": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-e2e.ps1",
     "icon": "electron scripts/render-icon.js",
     "pack": "node scripts/pack.js",
-    "dist": "electron-builder --win --publish never"
+    "dist": "electron-builder --win --publish never",
+    "dist:linux": "electron-builder --linux deb --publish never"
   },
   "dependencies": {
     "ws": "^8.21.3"
@@ -71,6 +73,25 @@
       ],
       "icon": "assets/icon.png",
       "artifactName": "SoundBridge-Setup-${version}.${ext}"
+    },
+    "linux": {
+      "syncDesktopName": true,
+      "target": [
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "AudioVideo",
+      "icon": "assets/icon.png",
+      "maintainer": "Aakash Chamola <aakashchamola@users.noreply.github.com>",
+      "synopsis": "Password-protected network audio bridge",
+      "artifactName": "SoundBridge-${version}-${arch}.${ext}"
+    },
+    "deb": {
+      "compression": "gz"
     },
     "nsis": {
       "oneClick": false,
