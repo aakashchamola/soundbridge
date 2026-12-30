@@ -826,6 +826,7 @@ function bindEvents() {
   ui.btnDelete.addEventListener('click', deleteProfile);
   ui.profileName.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveProfile(); });
   ui.btnClearLog.addEventListener('click', () => { logLines.length = 0; ui.log.textContent = ''; });
+  $('#btn-quit').addEventListener('click', () => sb.quit());
   ui.btnOpenData.addEventListener('click', () => sb.openPath(state.info.userData));
 
   navigator.mediaDevices.addEventListener('devicechange', () => {

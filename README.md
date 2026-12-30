@@ -59,6 +59,10 @@ From the [latest release](https://github.com/aakashchamola/soundbridge/releases/
 | **`SoundBridge-<version>-amd64.deb`** | Ubuntu and Debian: `sudo apt install ./SoundBridge-<version>-amd64.deb` |
 | `SHA256SUMS.txt` | Checksums of all files. |
 
+Closing the window keeps SoundBridge running in the tray (next to the clock on Windows, top
+right on Ubuntu). To stop it, use **Quit** in the window, in the tray icon's menu, or in the
+right-click menu of its dock / taskbar icon.
+
 Settings and profiles live in `%APPDATA%\soundbridge\` on Windows and `~/.config/soundbridge/` on Linux.
 
 **Windows SmartScreen will warn** ("Windows protected your PC") when you run the
@@ -197,7 +201,7 @@ profile folder, the same way Wi-Fi passwords are; keep that folder to yourself.
   virtual cable (VB-CABLE is free), pick "CABLE Input" as SoundBridge's output device and
   "CABLE Output" as Discord's mic.
 - Choosing *which* output device to capture on the sender (it captures the default one).
-- A tray icon and start-with-Windows.
+- Start with the computer.
 - Per-peer volume when several people are connected.
 - TURN relay for networks where STUN fails.
 - Linux and macOS senders (Chromium's loopback capture is Windows-only).

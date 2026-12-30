@@ -9,6 +9,7 @@ const os = require('os');
 const { SignalHost, SignalClient } = require('./lib/signaling');
 const { JsonStore } = require('./lib/store');
 const { Nearby } = require('./lib/nearby');
+const { Background, QUIT_ARG } = require('./lib/background');
 
 // Both peers are ours, so put real LAN IPs in ICE candidates instead of mDNS
 // names; that makes same-network connections direct and reliable.
@@ -36,13 +37,15 @@ if (TEST.userData) app.setPath('userData', TEST.userData);
 
 // One window per settings folder: two copies would announce the same device twice.
 const primary = app.requestSingleInstanceLock();
-if (!primary) app.quit();
-app.on('second-instance', () => showWindow());
+const quitAsked = process.argv.includes(QUIT_ARG);
+if (!primary || quitAsked) app.quit();
+app.on('second-instance', (_e, argv) => { if (argv.includes(QUIT_ARG)) app.quit(); else showWindow(); });
 
 let win = null;
 let net = null; // { role: 'host' | 'join', obj }
 let loopbackMode = 'loopback'; // or 'loopbackWithMute'
 let store = null;
+let background = null; // tray icon; keeps us running when the window is closed
 let nearby = null; // devices on the same network, connected by request
 
 const send = (channel, payload) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); };
@@ -55,13 +58,32 @@ function showWindow() {
   win.focus();
 }
 
+// What the tray icon says.
+const passwordPeers = new Map(); // peer id -> name
+function updateStatus() {
+  if (!background) return;
+  const devices = nearby ? nearby.devices() : [];
+  const to = devices.filter((d) => d.sending === 'on').map((d) => d.name);
+  const from = devices.filter((d) => d.receiving).map((d) => d.name);
+  const parts = [];
+  if (to.length) parts.push(`Sending to ${to.join(', ')}`);
+  if (from.length) parts.push(`Playing sound from ${from.join(', ')}`);
+  if (passwordPeers.size) parts.push(`Connected to ${[...passwordPeers.values()].join(', ')}`);
+  background.setStatus(parts.join(' · ') || (net ? 'Waiting for a connection' : 'Not connected'));
+}
+function passwordPeer(event, p) {
+  if (event === 'joined') passwordPeers.set(p.id, p.name); else passwordPeers.delete(p.id);
+  send('net:peer', { event, ...p });
+  updateStatus();
+}
+
 const nameFrom = (settings) => String(settings?.displayName || TEST.hostname || os.hostname()).slice(0, 64);
 
 async function startNearby() {
   try {
     nearby = new Nearby({ dir: app.getPath('userData'), store, name: nameFrom(store.read('settings', null)) });
     nearby.on('log', log);
-    nearby.on('changed', (snap) => send('near:changed', snap));
+    nearby.on('changed', (snap) => { send('near:changed', snap); updateStatus(); });
     nearby.on('peer-joined', (p) => send('net:peer', { event: 'joined', ...p }));
     nearby.on('peer-left', (p) => send('net:peer', { event: 'left', ...p }));
     nearby.on('message', ({ id, msg }) => send('net:signal', { peerId: id, msg }));
@@ -95,13 +117,15 @@ function stopNet(emitIdle = true) {
     try { net.obj.stop(); } catch (err) { log(`stop error: ${err.message}`); }
     net = null;
   }
+  passwordPeers.clear();
+  updateStatus();
   if (emitIdle) send('net:state', { state: 'idle' });
 }
 
 function wireHost(host) {
   host.on('log', log);
-  host.on('peer-joined', (p) => send('net:peer', { event: 'joined', ...p }));
-  host.on('peer-left', (p) => send('net:peer', { event: 'left', ...p }));
+  host.on('peer-joined', (p) => passwordPeer('joined', p));
+  host.on('peer-left', (p) => passwordPeer('left', p));
   host.on('auth-failed', (p) => send('net:peer', { event: 'auth-failed', ...p }));
   host.on('message', ({ id, msg }) => send('net:signal', { peerId: id, msg }));
 }
@@ -111,9 +135,9 @@ function wireClient(client) {
   client.on('state', (s) => send('net:state', s));
   client.on('connected', (p) => {
     send('net:state', { state: 'joined', detail: p.name });
-    send('net:peer', { event: 'joined', id: 'host', ...p });
+    passwordPeer('joined', { id: 'host', ...p });
   });
-  client.on('disconnected', (p) => send('net:peer', { event: 'left', id: 'host', ...p }));
+  client.on('disconnected', (p) => passwordPeer('left', { id: 'host', ...p }));
   client.on('auth-failed', (p) => {
     stopNet(false);
     send('net:state', { state: 'error', detail: p.why });
@@ -141,7 +165,8 @@ function createWindow() {
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
-  win.on('closed', () => { win = null; });
+  background.keep(win);
+  win.on('closed', () => { win = null; if (blankWin && !blankWin.isDestroyed()) blankWin.destroy(); });
 
   if (TEST.logConsole) {
     win.webContents.on('console-message', (event, level, message) => console.log(`[renderer] ${event.message ?? message}`));
@@ -162,8 +187,20 @@ function createWindow() {
   if (TEST.quitAfter) setTimeout(() => { stopNet(false); app.quit(); }, TEST.quitAfter);
 }
 
+// Linux: the throwaway video for system-audio capture. Listing screens on Wayland would
+// open the desktop's screen-share picker every time, and our own window gives no frames
+// while it is hidden in the tray, which would leave the capture waiting forever.
+let blankWin = null;
+async function throwawayPage() {
+  if (!blankWin || blankWin.isDestroyed()) {
+    blankWin = new BrowserWindow({ show: false, width: 64, height: 64, webPreferences: { offscreen: true } });
+    await blankWin.loadURL('about:blank');
+  }
+  return blankWin.webContents;
+}
+
 app.whenReady().then(() => {
-  if (!primary) return;
+  if (!primary || quitAsked) return;
   store = new JsonStore(app.getPath('userData'));
   if (TEST.seed) store.write('settings', JSON.parse(TEST.seed));
   const ses = session.defaultSession;
@@ -173,9 +210,7 @@ app.whenReady().then(() => {
   ses.setDisplayMediaRequestHandler(async (_request, callback) => {
     try {
       if (process.platform === 'linux') {
-        // Use our own window as the throwaway video: listing screens on Wayland
-        // would open the desktop's screen-share picker every time.
-        callback({ video: win.webContents.mainFrame, audio: loopbackMode });
+        callback({ video: (await throwawayPage()).mainFrame, audio: loopbackMode });
         return;
       }
       const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } });
@@ -190,11 +225,12 @@ app.whenReady().then(() => {
   ses.setPermissionCheckHandler(() => true);
   ses.setDevicePermissionHandler(() => true);
 
+  background = new Background({ name: 'SoundBridge', icon: path.join(__dirname, 'assets', 'icon.png'), store, show: showWindow });
   createWindow();
 });
 
-app.on('window-all-closed', () => { stopNet(false); app.quit(); });
-app.on('will-quit', () => { if (nearby) { nearby.stop(); nearby = null; } });
+app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => { stopNet(false); if (nearby) { nearby.stop(); nearby = null; } });
 
 // ---------------------------------------------------------------- IPC
 
@@ -224,6 +260,7 @@ ipcMain.handle('net:start', async (_e, opts) => {
       net = { role: 'join', obj: client };
       client.start();
     }
+    updateStatus();
     return { ok: true };
   } catch (err) {
     stopNet(false);
@@ -257,4 +294,5 @@ ipcMain.handle('near:get', async () => {
 });
 const NEARBY_ACTIONS = new Set(['connect', 'disconnect', 'setAuto', 'forget', 'answer', 'setVisible']);
 ipcMain.handle('near:do', (_e, action, args) => { if (nearby && NEARBY_ACTIONS.has(action)) nearby[action](...args); });
+ipcMain.on('app:quit', () => app.quit());
 ipcMain.handle('shell:openPath', (_e, p) => shell.openPath(p));

@@ -5,6 +5,14 @@ All notable changes to SoundBridge. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-31
+
+### Added
+- **Runs in the background.** Closing the window keeps SoundBridge connected, with an icon
+  in the tray (Windows: next to the clock; Ubuntu: top right). The icon's menu shows what is
+  connected, opens the window and quits.
+- Quit from the window, the tray icon, or a right-click on the dock / taskbar icon.
+
 ## [0.2.0] - 2026-12-31
 
 ### Added

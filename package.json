@@ -1,7 +1,7 @@
 {
   "name": "soundbridge",
   "productName": "SoundBridge",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Send one PC's speaker output (or mic) to another PC's headphones over the network.",
   "main": "main.js",
   "desktopName": "soundbridge.desktop",
@@ -76,6 +76,14 @@
     },
     "linux": {
       "syncDesktopName": true,
+      "desktop": {
+        "desktopActions": {
+          "Quit": {
+            "Name": "Quit SoundBridge",
+            "Exec": "/opt/SoundBridge/soundbridge --quit"
+          }
+        }
+      },
       "target": [
         {
           "target": "deb",

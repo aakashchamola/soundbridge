@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('sb', {
   nearby: (action, ...args) => ipcRenderer.invoke('near:do', action, args),
   onNearby: listen('near:changed'),
   openPath: (p) => ipcRenderer.invoke('shell:openPath', p),
+  quit: () => ipcRenderer.send('app:quit'),
   onState: listen('net:state'),
   onPeer: listen('net:peer'),
   onSignal: listen('net:signal'),

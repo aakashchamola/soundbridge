@@ -135,7 +135,7 @@ Deviations from the textbook version:
   Chromium insists on a video track, so main's `setDisplayMediaRequestHandler` hands
   back the primary screen plus `audio: 'loopback'` (or `'loopbackWithMute'` when "Mute
   this PC's own speakers" is ticked), and the renderer stops the video track at once.
-  On Linux the video half is our own window (listing screens would open the Wayland picker)
+  On Linux the video half is a blank offscreen page (listing screens would open the Wayland picker, and a window hidden in the tray gives no frames)
   and Chromium's `PulseaudioLoopbackForScreenShare` feature supplies the audio. It captures whatever the **default** render
   device is at the moment capture starts. Echo cancellation, noise suppression and AGC
   are turned off and `contentHint = 'music'`.
