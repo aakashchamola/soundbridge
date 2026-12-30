@@ -12,7 +12,28 @@ permissions:
   contents: write
 
 jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Tests
+        run: npm test
+      - name: Ubuntu / Debian package
+        run: npm run dist:linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/installer/SoundBridge-*.deb
+          if-no-files-found: error
+
   release:
+    needs: linux
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -33,6 +54,11 @@ jobs:
 
       - name: Installer
         run: npm run dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: dist/release
 
       - name: Collect artifacts and checksums
         shell: pwsh
@@ -57,6 +83,7 @@ jobs:
             const tail = '\n\n---\n**Install:** download `SoundBridge-Setup-' + process.argv[1] + '.exe` and run it (per-user, no admin). ' +
               'Windows SmartScreen will warn because the installer is not code-signed: click *More info* then *Run anyway*. ' +
               'Prefer no installer? `SoundBridge-win-x64-' + process.argv[1] + '.zip` is a portable folder with the stock signed electron.exe. ' +
+              'Ubuntu or Debian: download `SoundBridge-' + process.argv[1] + '-amd64.deb` and run `sudo apt install ./SoundBridge-' + process.argv[1] + '-amd64.deb`. ' +
               'Checksums are in `SHA256SUMS.txt`.';
             fs.writeFileSync('dist/release/NOTES.md', body + tail);
           " $version
@@ -69,4 +96,6 @@ jobs:
           files: |
             dist/release/SoundBridge-Setup-*.exe
             dist/release/SoundBridge-win-x64-*.zip
+            dist/release/SoundBridge-*.deb
             dist/release/SHA256SUMS.txt
+          fail_on_unmatched_files: true

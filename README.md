@@ -56,16 +56,17 @@ From the [latest release](https://github.com/aakashchamola/soundbridge/releases/
 |---|---|
 | **`SoundBridge-Setup-<version>.exe`** | Installer. Per-user (no admin), Start Menu and desktop shortcuts, uninstaller in *Apps & features*. |
 | `SoundBridge-win-x64-<version>.zip` | Portable folder. Unzip anywhere, run `SoundBridge.cmd`. Nothing is installed. |
-| `SHA256SUMS.txt` | Checksums of both. |
+| **`SoundBridge-<version>-amd64.deb`** | Ubuntu and Debian: `sudo apt install ./SoundBridge-<version>-amd64.deb` |
+| `SHA256SUMS.txt` | Checksums of all files. |
 
-Settings and profiles live in `%APPDATA%\soundbridge\` either way.
+Settings and profiles live in `%APPDATA%\soundbridge\` on Windows and `~/.config/soundbridge/` on Linux.
 
 **Windows SmartScreen will warn** ("Windows protected your PC") when you run the
 installer, because it is not code-signed; click *More info* → *Run anyway*. A signing
 certificate costs real money per year and this project has none yet. If you would rather
 not click through that, the portable zip keeps the stock, code-signed `electron.exe`
 (not renamed, not re-stamped), so SmartScreen and Smart App Control have nothing to
-complain about. Both are built from this repository by GitHub Actions on every tagged
+complain about. All files are built from this repository by GitHub Actions on every tagged
 release; nothing is uploaded from a personal machine.
 
 ## Quick start: same network
@@ -141,7 +142,7 @@ npm run icon         # re-render assets\icon.svg to assets\icon.png
 
 To cut a release: bump `version` in `package.json`, add the section to `CHANGELOG.md`,
 commit, then `git tag v<version> && git push --tags`. The `release` workflow builds
-both artifacts, writes `SHA256SUMS.txt`, and publishes the GitHub release with the
+all artifacts, writes `SHA256SUMS.txt`, and publishes the GitHub release with the
 changelog section as its notes.
 
 If you launch from a VS Code terminal and the window never appears, unset
