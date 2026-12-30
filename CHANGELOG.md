@@ -5,6 +5,11 @@ All notable changes to SoundBridge. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-31
+
+### Fixed
+- Ubuntu: *Quit SoundBridge* now shows in the dock icon's right-click menu.
+
 ## [0.3.0] - 2026-12-31
 
 ### Added
